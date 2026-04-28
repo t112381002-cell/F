@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>STABILITY ANALYSIS - 物理失效模擬</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #ffffff;
+            color: #333;
+        }
+
+        .container {
+            display: flex;
+            width: 1000px;
+            height: 700px;
+            background: white;
+        }
+
+        .controls {
+            flex: 0 0 400px;
+            padding: 60px;
+            display: flex;
+            flex-direction: column;
+            border-right: 1px solid #f0f0f0;
+        }
+
+        h2 { font-size: 24px; font-weight: 600; margin-bottom: 50px; letter-spacing: 1px; }
+
+        .input-group { margin-bottom: 35px; }
+        .label-row { display: flex; justify-content: space-between; font-size: 13px; color: #888; margin-bottom: 10px; }
+        .val-text { color: #000; font-weight: 700; }
+
+        input[type="range"] {
+            -webkit-appearance: none; width: 100%; height: 1px; background: #ccc; outline: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none; width: 12px; height: 12px; background: #000; border-radius: 50%; cursor: pointer;
+        }
+
+        .results { margin-top: auto; padding-top: 30px; }
+        .res-label { font-size: 14px; color: #888; margin-bottom: 5px; }
+        .res-val-big { font-size: 32px; font-weight: 300; margin-bottom: 15px; transition: color 0.3s; }
+        .res-val-small { font-size: 14px; font-weight: 600; }
+        
+        .status-tag {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            margin-top: 10px;
+        }
+        .status-stable { background: #e6f4ea; color: #1e8e3e; }
+        .status-unstable { background: #fce8e6; color: #d93025; }
+
+        .canvas-container {
+            flex: 1;
+            background-color: #f9f9f9;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+            transition: background-color 0.3s;
+        }
+        .canvas-container.danger { background-color: #fff1f0; }
+
+        #vaseCanvas { max-width: 90%; max-height: 90%; }
+
+        .warning-text {
+            position: absolute;
+            top: 40px;
+            color: #d93025;
+            font-weight: 800;
+            font-size: 20px;
+            display: none;
+        }
+        .danger .warning-text { display: block; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="controls">
+        <h2>STABILITY ANALYSIS</h2>
+
+        <div class="input-group">
+            <div class="label-row"><span>瓶身直徑 Diameter</span> <span class="val-text"><span id="v-dia">50</span>mm</span></div>
+            <input type="range" id="dia" min="40" max="80" value="50">
+        </div>
+
+        <div class="input-group">
+            <div class="label-row"><span>瓶身高度 Height</span> <span class="val-text"><span id="v-height">160</span>mm</span></div>
+            <input type="range" id="height" min="90" max="200" value="160">
+        </div>
+
+        <div class="input-group">
+            <div class="label-row"><span>底座重量 Base Weight</span> <span class="val-text"><span id="v-baseWeight">150</span>g</span></div>
+            <input type="range" id="baseWeight" min="50" max="400" value="150">
+        </div>
+
+        <div class="input-group">
+            <div class="label-row"><span>插花高度 Flower Height</span> <span class="val-text"><span id="v-flowerH">180</span>mm</span></div>
+            <input type="range" id="flowerH" min="60" max="250" value="180">
+        </div>
+
+        <div class="results">
+            <div class="res-label">傾倒臨界角度 Tipping Angle</div>
+            <div class="res-val-big" id="angle-display"><span id="res-angle">0</span>°</div>
+            <div class="res-label">重心高度 CoG Height: <span class="res-val-small" id="res-cog">0</span> mm</div>
+            <div id="status-tag" class="status-tag">CHECKING...</div>
+        </div>
+    </div>
+
+    <div class="canvas-container" id="canvas-area">
+        <div class="warning-text">⚠️ 極度不穩定 (WILL TIP OVER)</div>
+        <canvas id="vaseCanvas" width="500" height="600"></canvas>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('vaseCanvas');
+    const ctx = canvas.getContext('2d');
+    const canvasArea = document.getElementById('canvas-area');
+    const statusTag = document.getElementById('status-tag');
+    const angleDisplay = document.getElementById('angle-display');
+
+    const SCALE = 2.2; 
+    const FLOWER_MASS = 15; 
+
+    function update() {
+        const D = parseFloat(document.getElementById('dia').value);
+        const H = parseFloat(document.getElementById('height').value);
+        const Wb = parseFloat(document.getElementById('baseWeight').value);
+        const Fh = parseFloat(document.getElementById('flowerH').value);
+
+        document.getElementById('v-dia').innerText = D;
+        document.getElementById('v-height').innerText = H;
+        document.getElementById('v-baseWeight').innerText = Wb;
+        document.getElementById('v-flowerH').innerText = Fh;
+
+        // 重心運算 (針對極端情況優化)
+        const Wv = (D * H * 0.015); // 瓶身重量
+        const yBase = 2; 
+        const yVase = H * 0.45; 
+        const yFlower = Fh * 0.9; 
+
+        const totalW = Wb + Wv + FLOWER_MASS;
+        const yCoG = (Wb * yBase + Wv * yVase + FLOWER_MASS * yFlower) / totalW;
+
+        const rad = Math.atan((D / 2) / yCoG);
+        const deg = (rad * 180 / Math.PI).toFixed(1);
+
+        document.getElementById('res-cog').innerText = yCoG.toFixed(1);
+        document.getElementById('res-angle').innerText = deg;
+
+        // 判定門檻：20度
+        const isUnstable = deg < 20;
+
+        if (isUnstable) {
+            canvasArea.classList.add('danger');
+            statusTag.innerText = "UNSTABLE (不合格)";
+            statusTag.className = "status-tag status-unstable";
+            angleDisplay.style.color = "#d93025";
+        } else {
+            canvasArea.classList.remove('danger');
+            statusTag.innerText = "STABLE (安全)";
+            statusTag.className = "status-tag status-stable";
+            angleDisplay.style.color = "#333";
+        }
+
+        draw(D, H, Fh, yCoG, isUnstable);
+    }
+
+    function draw(D, H, Fh, yCoG, isUnstable) {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const cx = canvas.width / 2;
+        const cy = 500;
+
+        ctx.save();
+        
+        // 如果不穩定，讓整個瓶子傾斜 15 度模擬翻倒過程
+        if (isUnstable) {
+            ctx.translate(cx + (D/2)*SCALE, cy); 
+            ctx.rotate(15 * Math.PI / 180);
+            ctx.translate(-(cx + (D/2)*SCALE), -cy);
+        }
+
+        // 繪製花朵
+        const fTopY = cy - Fh * SCALE;
+        ctx.strokeStyle = isUnstable ? '#d93025' : '#9bad9b';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 10);
+        ctx.quadraticCurveTo(cx + 8, cy - H*SCALE, cx, fTopY);
+        ctx.stroke();
+        ctx.fillStyle = isUnstable ? '#d93025' : '#efbaba';
+        ctx.beginPath(); ctx.arc(cx, fTopY, 5, 0, Math.PI*2); ctx.fill();
+
+        // 繪製瓶身
+        const rBase = (D / 2) * SCALE;
+        const rWaist = rBase * 0.6;
+        const rTop = rBase * 0.8;
+        const vH = H * SCALE;
+
+        ctx.beginPath();
+        ctx.strokeStyle = isUnstable ? '#d93025' : '#222';
+        ctx.lineWidth = isUnstable ? 2 : 1.2;
+        ctx.moveTo(cx + rBase, cy);
+        ctx.bezierCurveTo(cx + rBase, cy - vH * 0.3, cx + rWaist, cy - vH * 0.6, cx + rTop, cy - vH);
+        ctx.lineTo(cx - rTop, cy - vH);
+        ctx.bezierCurveTo(cx - rWaist, cy - vH * 0.6, cx - rBase, cy - vH * 0.3, cx - rBase, cy);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.fill();
+
+        // 繪製 CoG
+        const cogY = cy - yCoG * SCALE;
+        
+        // 臨界虛線
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = isUnstable ? '#d93025' : 'rgba(0,0,0,0.2)';
+        ctx.beginPath();
+        ctx.moveTo(cx, cogY);
+        ctx.lineTo(cx + rBase, cy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // CoG 十字
+        ctx.strokeStyle = isUnstable ? '#d93025' : '#000';
+        ctx.beginPath();
+        ctx.moveTo(cx - 15, cogY); ctx.lineTo(cx + 15, cogY);
+        ctx.moveTo(cx, cogY - 15); ctx.lineTo(cx, cogY + 15);
+        ctx.stroke();
+
+        ctx.fillStyle = isUnstable ? '#d93025' : '#000';
+        ctx.beginPath(); ctx.arc(cx, cogY, 4, 0, Math.PI*2); ctx.fill();
+        ctx.font = 'bold 12px Arial';
+        ctx.fillText("CoG", cx + 20, cogY + 5);
+
+        ctx.restore();
+
+        // 繪製地面（固定不動）
+        ctx.strokeStyle = '#ddd';
+        ctx.beginPath(); ctx.moveTo(cx - 150, cy); ctx.lineTo(cx + 150, cy); ctx.stroke();
+    }
+
+    document.querySelectorAll('input').forEach(i => i.addEventListener('input', update));
+    update();
+</script>
+
+</body>
+</html>
